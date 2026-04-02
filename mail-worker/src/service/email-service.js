@@ -15,6 +15,7 @@ import { parseHTML } from 'linkedom';
 import userService from './user-service';
 import roleService from './role-service';
 import user from '../entity/user';
+import { shouldForwardByRuleEmail } from '../email/rule-email';
 import starService from './star-service';
 import dayjs from 'dayjs';
 import kvConst from '../const/kv-const';
@@ -491,8 +492,8 @@ const emailService = {
 
 		if (c.env.admin !== userRow.email) {
 			//用户没有这个域名的使用权限
-			if(!roleService.hasAvailDomainPerm(roleRow.availDomain, accountRow.email)) {
-				throw new BizError(t('noDomainPermSend'),403)
+			if (!roleService.hasAvailDomainPerm(roleRow.availDomain, accountRow.email)) {
+				throw new BizError(t('noDomainPermSend'), 403)
 			}
 
 		}
@@ -729,7 +730,7 @@ const emailService = {
 		//记录每天发件次数统计
 		if (!daySendTotal) {
 			await c.env.kv.put(kvConst.SEND_DAY_COUNT + dateStr, JSON.stringify(deliveredCount), { expirationTtl: 60 * 60 * 24 });
-		} else  {
+		} else {
 			daySendTotal = Number(daySendTotal) + deliveredCount
 			await c.env.kv.put(kvConst.SEND_DAY_COUNT + dateStr, JSON.stringify(daySendTotal), { expirationTtl: 60 * 60 * 24 });
 		}
@@ -944,7 +945,7 @@ const emailService = {
 	//处理站内邮件发送
 	async HandleOnSiteEmail(c, receiveEmail, sendEmailData, attList) {
 
-		const { noRecipient  } = await settingService.query(c);
+		const { noRecipient } = await settingService.query(c);
 
 		//查询所有收件人账号信息
 		let accountList = await orm(c).select().from(account).where(inArray(sql`${account.email} COLLATE NOCASE`, receiveEmail)).all();
@@ -980,7 +981,7 @@ const emailService = {
 		for (const email of receiveEmail) {
 
 			//把发件人邮件改成收件
-			const emailValues = {...sendEmailData}
+			const emailValues = { ...sendEmailData }
 			emailValues.bcc = '[]';
 			emailValues.status = emailConst.status.RECEIVE;
 			emailValues.type = emailConst.type.RECEIVE;
@@ -1015,7 +1016,7 @@ const emailService = {
 					if (!roleService.hasAvailDomainPerm(availDomain, email)) {
 						emailValues.status = emailConst.status.BOUNCED;
 						emailValues.message = `The recipient <${email}> is not authorized to use this domain.`;
-					} else if(roleService.isBanEmail(banEmail, sendEmailData.sendEmail)) {
+					} else if (roleService.isBanEmail(banEmail, sendEmailData.sendEmail)) {
 						emailValues.status = emailConst.status.BOUNCED;
 						emailValues.message = `The recipient <${email}> is disabled from receiving emails.`;
 					}
@@ -1057,7 +1058,7 @@ const emailService = {
 
 			//设置附件保存
 			for (const attRow of attList) {
-				const attValues = {...attRow};
+				const attValues = { ...attRow };
 				attValues.emailId = emailRow.emailId;
 				attValues.accountId = emailRow.accountId;
 				attValues.userId = emailRow.userId;
@@ -1084,27 +1085,13 @@ const emailService = {
 		return emailRowList;
 	},
 
-	// 规则转发：只按所属用户登录邮箱匹配，名单仍存在 rule_email。
-	matchForwardRule({ ruleEmail, userEmail }) {
-		const users = String(ruleEmail || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean);
-		return !!(userEmail && users.includes(String(userEmail).toLowerCase()));
-	},
-
 	//站内邮件不经过 email 事件，在这里按转发规则推送
 	async forwardOnSiteEmail(c, emailRowList, { sendParams }) {
 
 		const { tgBotStatus, tgChatId, forwardStatus, forwardEmail, webhookStatus, webhookUrl, webhookRetry, webhookSecret, ruleEmail, ruleType } = await settingService.query(c);
 
 		if (ruleType === settingConst.ruleType.RULE) {
-			const userIds = [...new Set(emailRowList.map(row => row.userId).filter(Boolean))];
-			const userRows = userIds.length
-				? await orm(c).select({ userId: user.userId, email: user.email }).from(user).where(inArray(user.userId, userIds)).all()
-				: [];
-			const userEmailById = Object.fromEntries(userRows.map(row => [row.userId, row.email]));
-			emailRowList = emailRowList.filter(emailRow => this.matchForwardRule({
-				ruleEmail,
-				userEmail: userEmailById[emailRow.userId]
-			}));
+			emailRowList = emailRowList.filter(row => shouldForwardByRuleEmail(ruleType, ruleEmail, row.toEmail));
 		}
 
 		for (const emailRow of emailRowList) {
@@ -1469,7 +1456,7 @@ const emailService = {
 	},
 
 	async batchDelete(c, params) {
-		let { sendName, sendEmail, toEmail, subject, startTime, endTime, type  } = params
+		let { sendName, sendEmail, toEmail, subject, startTime, endTime, type } = params
 
 		let right = type === 'left' || type === 'include'
 		let left = type === 'include'
@@ -1477,35 +1464,35 @@ const emailService = {
 		const conditions = []
 
 		if (sendName) {
-			conditions.push(like(email.name,`${left ? '%' : ''}${sendName}${right ? '%' : ''}`))
+			conditions.push(like(email.name, `${left ? '%' : ''}${sendName}${right ? '%' : ''}`))
 		}
 
 		if (subject) {
-			conditions.push(like(email.subject,`${left ? '%' : ''}${subject}${right ? '%' : ''}`))
+			conditions.push(like(email.subject, `${left ? '%' : ''}${subject}${right ? '%' : ''}`))
 		}
 
 		if (sendEmail) {
-			conditions.push(like(email.sendEmail,`${left ? '%' : ''}${sendEmail}${right ? '%' : ''}`))
+			conditions.push(like(email.sendEmail, `${left ? '%' : ''}${sendEmail}${right ? '%' : ''}`))
 		}
 
 		if (toEmail) {
-			conditions.push(like(email.toEmail,`${left ? '%' : ''}${toEmail}${right ? '%' : ''}`))
+			conditions.push(like(email.toEmail, `${left ? '%' : ''}${toEmail}${right ? '%' : ''}`))
 		}
 
 		if (startTime && endTime) {
-			conditions.push(gte(email.createTime,`${startTime}`))
-			conditions.push(lte(email.createTime,`${endTime}`))
+			conditions.push(gte(email.createTime, `${startTime}`))
+			conditions.push(lte(email.createTime, `${endTime}`))
 		}
 
 		if (conditions.length === 0) {
 			return;
 		}
 
-		const emailIdsRow = await orm(c).select({emailId: email.emailId}).from(email).where(conditions.length > 1 ? and(...conditions) : conditions[0]).all();
+		const emailIdsRow = await orm(c).select({ emailId: email.emailId }).from(email).where(conditions.length > 1 ? and(...conditions) : conditions[0]).all();
 
 		const emailIds = emailIdsRow.map(row => row.emailId);
 
-		if (emailIds.length === 0){
+		if (emailIds.length === 0) {
 			return;
 		}
 
